@@ -2,6 +2,7 @@
 import numpy as np
 
 import openpilot.cereal.messaging as messaging
+from opendbc.car.honda.values import CAR as HONDA
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
@@ -9,6 +10,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.launch_boost import GreenLightLaunch
+from openpilot.selfdrive.controls.lib.lead_boost_taper import LeadBoostTaper
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
@@ -49,6 +51,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.fcw = False
     self.dt = dt
     self.accel_boost = AccelBoost()
+    self.lead_boost_taper = LeadBoostTaper() if CP.openpilotLongitudinalControl and CP.carFingerprint == HONDA.HONDA_ODYSSEY_5G_MMR else None
+    self.applied_accel_boost = 0.0
     self.green_light_launch = GreenLightLaunch()
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
@@ -127,7 +131,17 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
                                                        sm['selfdriveState'].experimentalMode, output_a_target_e2e,
                                                        output_should_stop_e2e, sm['modelV2'].velocity.x,
                                                        sm['modelV2'].acceleration.x, action_t)
-    output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, output_a_target_mpc, self.a_cruise)
+    model_target = output_a_target_e2e
+    output_a_target_e2e = self.accel_boost.update(sm, model_target, output_a_target_mpc, self.a_cruise)
+    self.applied_accel_boost = self.accel_boost.total_boost
+    if self.lead_boost_taper is not None:
+      if sm['selfdriveState'].experimentalMode and self.accel_boost is self.accel_boost_sp:
+        scale = self.lead_boost_taper.update(sm.logMonoTime['radarState'] * 1e-9, sm['radarState'].leadOne,
+                                            v_ego, sm['selfdriveState'].personality, sm['carControl'].longActive)
+        output_a_target_e2e = self.lead_boost_taper.taper_target(output_a_target_e2e, model_target, scale)
+        self.applied_accel_boost = output_a_target_e2e - model_target
+      else:
+        self.lead_boost_taper.reset()
 
     candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop)]
@@ -159,7 +173,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     longitudinalPlan.fcw = self.fcw
 
     longitudinalPlan.aTarget = float(self.output_a_target)
-    longitudinalPlan.accelBoost = float(self.accel_boost.total_boost)
+    longitudinalPlan.accelBoost = float(self.applied_accel_boost)
     longitudinalPlan.shouldStop = bool(self.output_should_stop)
     longitudinalPlan.allowBrake = True
 
