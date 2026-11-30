@@ -3,8 +3,6 @@
 #   aEgo(t + d) = c_gas * gas(t) + c0 + c_v2 * v^2 - b * g * sin(pitch)
 # over engaged, pedal-free gas samples, and pick the delay d with the lowest error.
 # usage: fit_plant.py <segment dir> [...]   e.g. fit_plant.py ~/rlogs/00000007--* ~/rlogs/00000008--*
-# The empty-van fit from routes 7 and 8 is the plant in opendbc/car/honda/tests/odyssey_load_sim.py.
-# Fit a loaded drive the same way and compare c_gas and b to calibrate the van-load presets.
 import os
 import sys
 import numpy as np

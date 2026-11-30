@@ -10,7 +10,6 @@ from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiParamT
 from openpilot.selfdrive.ui.mici.layouts.settings.toggles import request_experimental_mode
 from openpilot.selfdrive.ui.sunnypilot.mici.widgets.destination import DestinationToggle
 from openpilot.selfdrive.ui.sunnypilot.mici.widgets.lane_change_mode import LaneChangeModeToggle
-from openpilot.selfdrive.ui.sunnypilot.mici.widgets.load_preset import LoadPresetToggle
 from openpilot.selfdrive.ui.sunnypilot.mici.widgets.onroad_screen import OnroadScreenToggle
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app
@@ -74,7 +73,6 @@ class DrivingGroup(GroupLayout):
                                   description="Adds a small push to the model's acceleration.\n" +
                                               "Eases off in curves and when the model slows.\n" +
                                               "Lead following and the set-speed limit still apply.")
-    self._load = LoadPresetToggle()
     self._destination = DestinationToggle()
     self._mads = DefaultParamControl("MADS steering", "Mads",
                                  description="Steering stays on when cruise is off or you brake,\n" +
@@ -84,8 +82,7 @@ class DrivingGroup(GroupLayout):
     self._enable = BigParamControl("enable OdyPilot", "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
                                    description="Enable to use OdyPilot driver assistance.\n" +
                                                "Disable to use your car's stock driver assistance.")
-    # most-changed first: load and destination change with every trip, MADS and enable only with the car off
-    super().__init__([self._load, self._destination, self._personality, self._boost, self._lane_change, self._experimental,
+    super().__init__([self._destination, self._personality, self._boost, self._lane_change, self._experimental,
                       self._mads, self._enable])
 
     self._mads.set_enabled(lambda: not ui_state.started)

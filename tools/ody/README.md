@@ -125,9 +125,7 @@ safety TX blocks, model timing, and temperature. Check braking, CANCEL, and LKAS
 separately: MADS can retain lateral control when longitudinal control disengages.
 Do not deliberately force the steering ceiling as a test.
 
-Drive-report helpers in `drive_report/` and the load simulation in
-`opendbc_repo/opendbc/car/honda/tests/odyssey_load_sim.py` remain diagnostic tools;
-they do not replace those checks.
+Drive-report helpers in `drive_report/` support those checks.
 
 ## Updating upstream
 

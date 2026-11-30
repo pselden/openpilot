@@ -459,7 +459,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"MapboxToken", {PERSISTENT, STRING}},
     {"NavFavorites", {PERSISTENT, JSON}},
     {"Offroad_WhatsNew", {CLEAR_ON_ONROAD_TRANSITION, JSON}},  // OdyPilot: shown after an update until the next drive
-    {"OdysseyLoadPreset", {PERSISTENT, INT, "0"}},  // 0 empty, 1 family, 2 family + luggage; read by the Honda car controller
     {"FactoryMode", {PERSISTENT, BOOL, "0"}},  // OdyPilot: next drive starts as a stock car (hold CANCEL 3 s in Park); no BACKUP so a restore can't flip it
     {"ArchiveEnabled", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"ArchiveOnroad", {PERSISTENT | BACKUP, BOOL, "0"}},

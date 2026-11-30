@@ -17,7 +17,7 @@ SPLC while Blendful is enabled. MVL's shared Honda/Nidec code, schemas, runtime
 pins, updater compatibility, and shared touch handling are retained.
 
 The Odyssey overlay keeps the Brikowski stable longitudinal response through
-`c91503afe`, van-load presets, cluster HUD, navigation turn suppression,
+`c91503afe`, cluster HUD, navigation turn suppression,
 Factory mode, departure chime, launch helper, branding, and Dropbox archives.
 Odyssey response algorithms now live in `opendbc/car/honda/odyssey.py`, with
 explicit hooks in MVL's controller. Other Honda code stays on the MVL base.
