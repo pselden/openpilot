@@ -37,7 +37,8 @@ def build(params, fingerprint, firmware, candidate):
   setup_interfaces(CarInterface, cp, sp, config)
   interface = CarInterface(cp, sp, config)
   interface.update([])
-  assert cp.openpilotLongitudinalControl and not cp.radarUnavailable
+  assert cp.openpilotLongitudinalControl
+  assert cp.radarUnavailable != params.get_bool("HondaBoschARadar")
   assert interface.CC.mvl_longitudinal and interface.CC.odyssey_longitudinal is not None
   if not candidate:
     interface.CC.odyssey_longitudinal = None
@@ -158,14 +159,16 @@ def maneuver_rows(params):
 def main():
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument("rlog", type=Path, nargs="?")
+  parser.add_argument("--radar-off", action="store_true", help="Replay MVL with Bosch-A radar disabled")
   args = parser.parse_args()
   # Replay scripts should never change the user's saved controller or learned state.
   with tempfile.TemporaryDirectory(prefix="ody-nrdr-actuators-") as param_root:
     params = Params(param_root)
     params.put_bool("IsOffroad", True, block=True)
-    assert store_controller_choice(params, LongitudinalController.BOSCH_RADAR, CONTROLLERS)
+    initial = LongitudinalController.STANDARD if args.radar_off else LongitudinalController.BOSCH_RADAR
+    assert store_controller_choice(params, initial, CONTROLLERS)
     assert store_controller_choice(params, LongitudinalController.MVL, CONTROLLERS)
-    assert params.get_bool("HondaBoschARadar")
+    assert params.get_bool("HondaBoschARadar") != args.radar_off
     rows = list(route_rows(args.rlog, params) if args.rlog else maneuver_rows(params))
   if not rows:
     raise SystemExit("No ACC_CONTROL frames produced")

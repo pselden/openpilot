@@ -292,7 +292,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     self.bosch_learning_params = None
     self.odyssey_longitudinal = (OdysseyLongitudinal()
                                  if self.mvl_longitudinal and CP.carFingerprint == CAR.HONDA_ODYSSEY_5G_MMR
-                                 and not CP.radarUnavailable and bosch_long_qualified(CP)
+                                 and bosch_long_qualified(CP)
                                  else None)
 
     self.lkas_button_send_remaining = 0
