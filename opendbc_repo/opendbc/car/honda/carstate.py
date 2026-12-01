@@ -83,6 +83,16 @@ class CarState(CarStateBase, CarStateExt):
     self.initial_accFault_cleared = False
     self.initial_accFault_cleared_timer = int(10 / DT_CTRL) # 10 seconds after startup for initial faults to clear
 
+    # Timestamped drivetrain and brake feedback for the Odyssey response controller.
+    self.odyssey_car_gas = np.nan
+    self.odyssey_engine_torque_ts_nanos = 0
+    self.odyssey_target_gear = 0
+    self.odyssey_shift_activity = 0
+    self.odyssey_target_gear_ts_nanos = 0
+    self.odyssey_computer_braking = False
+    self.odyssey_computer_braking_ts_nanos = 0
+    self.odyssey_user_brake = np.nan
+
     # Applied gas pedal in PCM units (includes ACC-applied gas, not just driver PEDAL_GAS).
     # Source message varies by platform: GAS_PEDAL_2 (0x130) or GAS_PEDAL (0x13C).
     self.car_gas = 0.0
@@ -254,6 +264,17 @@ class CarState(CarStateBase, CarStateExt):
     else:
       gear_position = self.shifter_values.get(cp.vl[self.gearbox_msg]["GEAR_SHIFTER"], None)
       ret.gearShifter = self.parse_gear_shifter(gear_position)
+
+    if self.CP.carFingerprint == CAR.HONDA_ODYSSEY_5G_MMR:
+      gas_msg = cp.vl["GAS_PEDAL_2"]
+      self.odyssey_car_gas = gas_msg["CAR_GAS"]
+      self.odyssey_engine_torque_ts_nanos = cp.ts_nanos["GAS_PEDAL_2"]["ENGINE_TORQUE_ESTIMATE"]
+      self.odyssey_target_gear = cp.vl["GEARBOX_AUTO"]["TRANS_TARGET_GEAR"]
+      self.odyssey_shift_activity = cp.vl["GEARBOX_AUTO"]["TRANS_SHIFT_ACTIVITY"]
+      self.odyssey_target_gear_ts_nanos = cp.ts_nanos["GEARBOX_AUTO"]["TRANS_TARGET_GEAR"]
+      self.odyssey_computer_braking = bool(cp.vl["VSA_STATUS"]["COMPUTER_BRAKING"])
+      self.odyssey_computer_braking_ts_nanos = cp.ts_nanos["VSA_STATUS"]["COMPUTER_BRAKING"]
+      self.odyssey_user_brake = cp.vl["VSA_STATUS"]["USER_BRAKE"]
 
     ret.gasPressed = cp.vl["POWERTRAIN_DATA"]["PEDAL_GAS"] > 1e-5
 

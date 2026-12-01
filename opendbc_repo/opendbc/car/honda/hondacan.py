@@ -90,11 +90,14 @@ def bosch_force_command_state(active: bool, gas_force: float) -> tuple[bool, boo
   return active and gas_force > 0.0, active and gas_force < 0.0
 
 
-def create_acc_commands(packer, CAN, enabled, active, accel, gas, stopping_counter, CP, gas_force, braking=None):
+def create_acc_commands(packer, CAN, enabled, active, accel, gas, stopping_counter, CP, gas_force, braking=None, *, gas_selected=None):
   commands = []
 
   control_on = 5 if enabled else 0
-  if braking is None:
+  if gas_selected is not None:
+    braking = active and bool(braking)
+    gas_active = active and bool(gas_selected) and not braking
+  elif braking is None:
     gas_active, braking = bosch_force_command_state(active, gas_force)
   else:
     # BoschLongitudinal (Bosch-A harness) owns the brake request (hysteresis, hold); gas is on only when it is off

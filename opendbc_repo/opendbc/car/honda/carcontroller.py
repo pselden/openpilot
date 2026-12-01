@@ -20,6 +20,7 @@ from opendbc.car.honda.nidec_pcm_constraints import NidecPCMConstraints, uses_ni
 from opendbc.car.honda.nidec_ecu_matched import EcuMatchedPCM
 from opendbc.car.honda.nidec_long_helpers import nidec_speed_lead_mps
 from opendbc.car.honda import mvl_longitudinal
+from opendbc.car.honda.odyssey import OdysseyLongitudinal
 
 from opendbc.sunnypilot.car.honda import meps_protocol
 from opendbc.sunnypilot.car.honda.meps_angle_mode import ENGAGE_FADE_S, AngleModeSender, angle_mode
@@ -289,6 +290,10 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     self.bosch_longitudinal = (BoschLongitudinal(CP, star7_params(CP, self.params))
                                if bosch_a_harness(CP) and bosch_long_qualified(CP) else None)
     self.bosch_learning_params = None
+    self.odyssey_longitudinal = (OdysseyLongitudinal()
+                                 if self.mvl_longitudinal and CP.carFingerprint == CAR.HONDA_ODYSSEY_5G_MMR
+                                 and not CP.radarUnavailable and bosch_long_qualified(CP)
+                                 else None)
 
     self.lkas_button_send_remaining = 0
     self.last_lkas_button_frame = 0
@@ -467,6 +472,8 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
 
   def update(self, CC, CC_SP, CS, now_nanos):
     MadsCarController.update(self, self.CP, CC, CC_SP)
+    if self.odyssey_longitudinal is not None:
+      self.odyssey_longitudinal.observe_orientation(CC)
     live = self.nrdr.live_tuning()
     # Latch the command law for this process. Losing/replacing an SP message
     # must fail closed on freshness, not flip back to another law mid-drive.
@@ -814,7 +821,7 @@ class CarController(CarControllerBase, MadsCarController, GasInterceptorCarContr
     if self.mvl_longitudinal and not self.civic_pcm:
       pcm_speed, pcm_accel = mvl_longitudinal.commands(
         self, CC, CS, accel, gas, brake, wind_brake, hill_brake, prior_windfactor,
-        set_speed_governed, pcm_cancel_cmd, alert_fcw, can_sends, adjust_accel,
+        set_speed_governed, pcm_cancel_cmd, alert_fcw, can_sends, adjust_accel, now_nanos=now_nanos,
       )
     else:
       wind_brake_ms2 = np.interp(CS.out.vEgo, [0.0, 13.4, 22.4, 31.3, 40.2], [0.000, 0.049, 0.136, 0.267, 0.441]) # in m/s2 units
