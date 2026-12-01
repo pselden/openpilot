@@ -150,6 +150,10 @@ class OdysseyGasResponse:
     self.paused = False
     self.error = FirstOrderFilter(0.0, ODYSSEY_RESPONSE_ERROR_TAU, DT_CTRL * 2, initialized=False)
 
+  @property
+  def floor_ready(self):
+    return len(self.requests) > ODYSSEY_RESPONSE_DELAY_FRAMES and all(at_floor for _, _, at_floor in self.requests)
+
   def reset(self):
     self.__init__()
 
@@ -161,7 +165,7 @@ class OdysseyGasResponse:
     self.error = FirstOrderFilter(0.0, ODYSSEY_RESPONSE_ERROR_TAU, DT_CTRL * 2, initialized=False)
 
   def update(self, request, aego, pitch, speed, gear, eligible, cap_weight=0.0, shift_activity=0,
-             limits=(-ODYSSEY_RESPONSE_MAX_COUNTS, ODYSSEY_RESPONSE_MAX_COUNTS), coast=False):
+             limits=(-ODYSSEY_RESPONSE_MAX_COUNTS, ODYSSEY_RESPONSE_MAX_COUNTS), coast=False, gas_floor=False):
     if (not (eligible or coast) or not all(math.isfinite(v) for v in (request, aego, pitch, speed, gear, cap_weight, *limits)) or
         not 1 <= gear <= 10):
       self.reset()
@@ -194,13 +198,13 @@ class OdysseyGasResponse:
       self.pitch_peak = pitch
     self.drivetrain = drivetrain
     self.pitch_peak = pitch if self.pitch_peak is None else max(self.pitch_peak, pitch)
-    self.requests.append((request, cap_weight))
+    self.requests.append((request, cap_weight, gas_floor))
     # Fresh feedback and warmup use the mapped headroom.
     lower = limits[0]
     upper = limits[1]
     target = 0.0
     if len(self.requests) > ODYSSEY_RESPONSE_DELAY_FRAMES:
-      delayed_request, delayed_cap_weight = self.requests[0]
+      delayed_request, delayed_cap_weight, _ = self.requests[0]
       response_gain = ODYSSEY_RESPONSE_COUNTS_PER_ACCEL + (ODYSSEY_RESPONSE_CAPPED_COUNTS_PER_ACCEL -
                                                           ODYSSEY_RESPONSE_COUNTS_PER_ACCEL) * float(np.clip(delayed_cap_weight, 0.0, 1.0))
       residual = self.error.update(delayed_request - aego)
@@ -242,7 +246,7 @@ def odyssey_brake_release(now_nanos, request, aego, previous_brake, braking_ts_n
     return False
   # Require excess braking to release; tolerate the existing response margin for a qualified handoff.
   margin = -ODYSSEY_COAST_RELEASE_ERROR if previous_brake else ODYSSEY_COAST_RELEASE_ERROR
-  forecast_margin = ODYSSEY_COAST_RELEASE_ERROR if coast_from_brake and aego <= request else 0.0
+  forecast_margin = ODYSSEY_COAST_RELEASE_ERROR if coast_from_brake else 0.0
   return request < 0.0 and passive_accel <= request + forecast_margin and aego < request + margin
 
 
@@ -409,13 +413,16 @@ class OdysseyLongitudinal:
                             (settled_brake and accel < 0.0)) and abs(CS.odyssey_user_brake) <= 0.015625 and
       CS.odyssey_car_gas == 0.0 and
       not CS.odyssey_computer_braking, (coast_eligible or manual_coast_eligible) and coast_state_valid)
-    response_excess = (self.odyssey_gas_response.drivetrain == (CS.odyssey_target_gear, CS.odyssey_shift_activity) and
-                       self.odyssey_gas_response.error.x < -ODYSSEY_COAST_RELEASE_ERROR)
+    response_ready = (self.odyssey_gas_response.drivetrain == (CS.odyssey_target_gear, CS.odyssey_shift_activity) and
+                      self.odyssey_gas_response.error.initialized)
+    response_excess = response_ready and self.odyssey_gas_response.error.x < -ODYSSEY_COAST_RELEASE_ERROR
     # GAS_COMMAND has one-count resolution and the CAN packer rounds half up.
+    zero_gas_command = math.floor(previous_gas_command + 0.5) == 0
+    gas_floor = previous_gas and zero_gas_command and CS.odyssey_car_gas == 0.0
     release_gas = self.odyssey_gas_coast_release.update(
       now_nanos, accel, CS.out.aEgo, CS.out.vEgo, self.odyssey_pitch.x,
       CS.odyssey_target_gear, passive_accel, previous_gas,
-      coast_eligible and coast_state_valid, math.floor(previous_gas_command + 0.5) == 0,
+      coast_eligible and coast_state_valid, zero_gas_command,
       response_excess and CS.odyssey_car_gas == 0.0 and not CS.odyssey_computer_braking and abs(CS.odyssey_user_brake) <= 0.015625,
       self.pitch_valid and CC.orientationNED[1] < 0.0 and self.odyssey_pitch.x < 0.0)
     # A single wheel-acceleration dip must not override a settled coast forecast.
@@ -426,13 +433,16 @@ class OdysseyLongitudinal:
       self.odyssey_brake_response_error.update(brake_error)
     else:
       self.odyssey_brake_response_error.x = 0.0
+    # While braking, compare requests at CAN resolution. After release, keep the settled coast tolerance.
     release_brake = odyssey_brake_release(
       now_nanos, accel, CS.out.aEgo, self.odyssey_brake_selected, CS.odyssey_computer_braking_ts_nanos,
       CS.odyssey_car_gas, CS.odyssey_target_gear,
       coast_eligible and coast_state_valid and CS.out.vEgo >= ODYSSEY_LOW_SPEED_DOMAIN_VEGO and
       (not self.odyssey_brake_selected or brake_feedback_active),
-      passive_accel, settled_brake and accel >= previous_accel and
-      (not self.odyssey_brake_selected or self.odyssey_brake_response_error.x > ODYSSEY_COAST_RELEASE_ERROR))
+      passive_accel, settled_brake and
+      (not self.odyssey_brake_selected or
+       (math.floor(self.accel / .01 + .5) >= math.floor(previous_accel / .01 + .5) and
+        self.odyssey_brake_response_error.x > ODYSSEY_COAST_RELEASE_ERROR)))
     release_brake |= (settled_brake and accel > 0.0 and
                       brake_error > ODYSSEY_COAST_RELEASE_ERROR and
                       self.odyssey_brake_response_error.x > ODYSSEY_COAST_RELEASE_ERROR)
@@ -464,7 +474,11 @@ class OdysseyLongitudinal:
                     (self.odyssey_gas_response.correction > 0.0 or
                      gas_accel > ODYSSEY_GAS_MAP_FLOOR) and
                     CS.out.aEgo <= accel + ODYSSEY_COAST_RELEASE_ERROR)
-    if response_gas:
+    # A closer passive response can take over once both issued and reported gas settle at zero.
+    coast_closer = (response_gas and coast_eligible and response_ready and gas_floor and accel <= ODYSSEY_GAS_MAP_FLOOR and
+                    not brake_feedback_active and passive_accel is not None and self.odyssey_gas_response.floor_ready and
+                    abs(passive_accel - accel) < min(CS.out.aEgo - accel, -self.odyssey_gas_response.error.x))
+    if response_gas and not coast_closer:
       gas_selected, brake_selected = True, False
       self.odyssey_gas_bridge_active = False
     # A prior coast forecast and fresh response can establish brake need before the learning dwell.
@@ -503,6 +517,7 @@ class OdysseyLongitudinal:
                                                     CS.out.vEgo, CS.odyssey_target_gear, feedback_eligible,
                                                     cap_weight, CS.odyssey_shift_activity,
                                                     limits=(-self.gas, ODYSSEY_MAX_GAS - self.gas),
+                                                    gas_floor=gas_floor,
                                                     coast=feedback_state_valid and not gas_selected and not brake_selected)
     if feedback_eligible:
       self.gas = float(np.clip(self.gas + correction, 0.0, ODYSSEY_MAX_GAS))
