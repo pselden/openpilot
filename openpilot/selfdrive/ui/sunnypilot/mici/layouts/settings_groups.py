@@ -69,10 +69,6 @@ class DrivingGroup(GroupLayout):
                                                      "Includes stopping for red lights and stop signs.\n" +
                                                      "Set speed is a maximum, not a target.\n" +
                                                      "The path colors show acceleration and braking.")
-    self._boost = BigParamControl("acceleration boost", "AccelBoostSP",
-                                  description="Adds a small push to the model's acceleration.\n" +
-                                              "Eases off in curves and when the model slows.\n" +
-                                              "Lead following and the set-speed limit still apply.")
     self._destination = DestinationToggle()
     self._mads = DefaultParamControl("MADS steering", "Mads",
                                  description="Steering stays on when cruise is off or you brake,\n" +
@@ -82,7 +78,7 @@ class DrivingGroup(GroupLayout):
     self._enable = BigParamControl("enable OdyPilot", "OpenpilotEnabledToggle", toggle_callback=restart_needed_callback,
                                    description="Enable to use OdyPilot driver assistance.\n" +
                                                "Disable to use your car's stock driver assistance.")
-    super().__init__([self._destination, self._personality, self._boost, self._lane_change, self._experimental,
+    super().__init__([self._destination, self._personality, self._lane_change, self._experimental,
                       self._mads, self._enable])
 
     self._mads.set_enabled(lambda: not ui_state.started)
@@ -103,12 +99,11 @@ class DrivingGroup(GroupLayout):
     self._experimental.set_checked(ui_state.params.get_bool("ExperimentalMode"))
     if ui_state.CP is not None:
       has_long = ui_state.has_longitudinal_control
-      for item in (self._experimental, self._boost, self._personality):
+      for item in (self._experimental, self._personality):
         item.set_visible(has_long)
       if not has_long:
-        for item, key in ((self._experimental, "ExperimentalMode"), (self._boost, "AccelBoostSP")):
-          item.set_checked(False)
-          ui_state.params.remove(key)
+        self._experimental.set_checked(False)
+        ui_state.params.remove("ExperimentalMode")
 
 
 class ScreenGroup(GroupLayout):

@@ -5,7 +5,6 @@ import openpilot.cereal.messaging as messaging
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
-from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
@@ -55,7 +54,6 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.fcw = False
     self.dt = dt
     self.accel_boost = AccelBoost()
-    self.params = Params()
     self.curve_speed = CurveSpeed(dt)
     self.green_light_launch = GreenLightLaunch()
 
@@ -139,10 +137,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
                                                        sm['selfdriveState'].experimentalMode, output_a_target_e2e,
                                                        output_should_stop_e2e, sm['modelV2'].velocity.x,
                                                        sm['modelV2'].acceleration.x, action_t)
-    if sm['selfdriveState'].experimentalMode and self.params.get_bool('AccelBoostSP'):
-      output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)
-    else:
-      self.accel_boost.reset()
+    output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)
 
     candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop)]
