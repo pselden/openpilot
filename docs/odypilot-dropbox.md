@@ -55,8 +55,10 @@ Within the Dropbox application folder, new uploads use readable UTC names:
     2026-10-28_12-01-00_UTC--road-wide.hevc
 ```
 
-Drive time comes from the log's `initData.wallTimeNanos`. Segment time adds the
-opening sentinel's monotonic elapsed time. The source timezone is not recorded;
+Drive time starts with the log's `initData.wallTimeNanos`. If a valid GPS fix or
+device clock sample from an available closed segment shows the startup clock was
+wrong, the archive uses elapsed monotonic time to recover the drive and segment
+start dates. The source timezone is not recorded;
 UTC avoids local timezone guesses and daylight-saving ambiguity. Route IDs and
 padded segment numbers prevent collisions. Cabin and preview files have explicit
 labels, as do full and quick logs. The original extensions and contents remain.
@@ -64,10 +66,9 @@ If the log header is missing or corrupt, folders say `undated` / `time-unavailab
 and file names label the filesystem timestamp as `saved-at`.
 
 The journal keeps source identity separate from the Dropbox destination and pins
-that destination once discovered. A rescan or missing log header cannot create
-another copy or restart a completed backup. Existing destinations are preserved
-by default. Any renaming of old cloud copies is a separate one-time operation;
-the normal worker never renames or reorganizes existing Dropbox files.
+that destination once an upload has started. If clock evidence becomes available
+on a later scan, the archive can correct a queued destination before it opens an
+upload session. Completed backups and existing cloud paths are preserved.
 
 Only regular, unlocked recordings from the internal log root are eligible.
 A new connection backfills eligible recordings still present locally. Remote

@@ -17,7 +17,6 @@ from openpilot.sunnypilot.archive import dropbox
 from openpilot.sunnypilot.archive.auth import CredentialStore, Credentials, begin_link, disconnect, finish_link
 from openpilot.sunnypilot.archive.core import ArchiveError, ArchivePolicy, Checkpoint, Journal, Paused, content_hash, recordings
 from openpilot.sunnypilot.archive.dropbox import DropboxError, DropboxProvider
-from openpilot.sunnypilot.archive.naming import destination
 
 
 @pytest.fixture
@@ -87,21 +86,82 @@ def test_modified_file_requires_new_upload(recording, tmp_path):
   journal.close()
 
 
+def write_segment(root, number, wall, name='qlog.zst', samples=()):
+  init = log.Event.new_message(logMonoTime=1000)
+  init.init('initData').wallTimeNanos = wall
+  start = log.Event.new_message(logMonoTime=number * 60_000000000 + 1000)
+  start.init('sentinel').type = 'startOfSegment' if number else 'startOfRoute'
+  directory = root / f'00000001--abcdef--{number}'
+  directory.mkdir()
+  data = b''.join(event.to_bytes() for event in (init, start, *samples))
+  (directory / name).write_bytes(zstd.compress(data) if name.endswith('.zst') else data)
+  (directory / 'ecamera.hevc').touch()
+
+
 @pytest.mark.parametrize('name', ['qlog.zst', 'rlog.zst', 'qlog'])
 def test_readable_names_use_route_and_segment_recording_times(tmp_path, name):
-  route_time = 1793188800_000000000  # 2026-10-28 12:00:00 UTC
-  init = log.Event.new_message(logMonoTime=1000)
-  init.init('initData').wallTimeNanos = route_time
-  start = log.Event.new_message(logMonoTime=60_000001000)
-  start.init('sentinel').type = 'startOfSegment'
-  directory = tmp_path / '00000001--abcdef--12'
-  directory.mkdir()
-  data = init.to_bytes() + start.to_bytes()
-  (directory / name).write_bytes(zstd.compress(data) if name.endswith('.zst') else data)
-  path = directory / 'ecamera.hevc'
-  expected = ('/device/2026-10-28_12-00-00_UTC--drive-00000001--abcdef/' +
-              '2026-10-28_12-01-00_UTC--segment-0012/2026-10-28_12-01-00_UTC--road-wide.hevc')
-  assert destination(path, 'device', 0) == expected
+  write_segment(tmp_path, 1, 1793188800_000000000, name)  # 2026-10-28 12:00:00 UTC
+  recording, = recordings(tmp_path, 'device', ArchivePolicy(logs=False))
+  assert recording.remote_path == (
+    '/device/2026-10-28_12-00-00_UTC--drive-00000001--abcdef/' +
+    '2026-10-28_12-01-00_UTC--segment-0001/2026-10-28_12-01-00_UTC--road-wide.hevc'
+  )
+
+
+@pytest.mark.parametrize('source,stale_time,day', [
+  ('gpsLocationExternal', 1785240000_000000000, '2026-11-28'),
+  ('gpsLocation', 0, '2026-11-28'),
+  ('clocks', 1785240000_000000000, '2026-11-28'),
+  ('no-fix', 1785240000_000000000, '2026-07-28'),
+])
+def test_names_project_later_segment_time_back_to_route_start(tmp_path, source, stale_time, day):
+  actual_time = 1795867200_000000000  # 2026-11-28 12:00:00 UTC
+  write_segment(tmp_path, 0, stale_time)
+  early_clock = log.Event.new_message(logMonoTime=65_000001000)
+  early_clock.init('clocks').wallTimeNanos = stale_time + 65_000000000
+  sync = log.Event.new_message(logMonoTime=90_000001000)
+  if source == 'clocks':
+    sync.init('clocks').wallTimeNanos = actual_time + 90_000000000
+  else:
+    gps = sync.init('gpsLocationExternal' if source == 'no-fix' else source)
+    gps.hasFix = source != 'no-fix'
+    gps.unixTimestampMillis = actual_time // 1_000_000 + 90_000
+  write_segment(tmp_path, 1, stale_time, samples=(early_clock, sync))
+
+  paths = [r.remote_path for r in recordings(tmp_path, 'device', ArchivePolicy(logs=False))]
+  assert paths == [
+    f'/device/{day}_12-00-00_UTC--drive-00000001--abcdef/' +
+    f'{day}_12-0{number}-00_UTC--segment-000{number}/{day}_12-0{number}-00_UTC--road-wide.hevc'
+    for number in range(2)
+  ]
+
+
+def test_rediscovery_corrects_pending_names_before_upload_starts(tmp_path):
+  root = tmp_path / 'logs'
+  root.mkdir()
+  stale_time = 1785240000_000000000
+  write_segment(root, 0, stale_time)
+  policy = ArchivePolicy(logs=False)
+  journal = Journal(tmp_path / 'queue.sqlite')
+  old, = recordings(root, 'device', policy)
+  for provider in ('queued', 'started', 'done'):
+    journal.discover(provider, iter([old]))
+  checkpoint = Checkpoint('session', 0, 123)
+  journal.checkpoint('started', old.key, checkpoint)
+  journal.complete('done', old.key, dropbox.Receipt('rev', 'digest'))
+
+  sync = log.Event.new_message(logMonoTime=90_000001000)
+  sync.init('clocks').wallTimeNanos = 1795867290_000000000
+  write_segment(root, 1, stale_time, samples=(sync,))
+  corrected, *_ = recordings(root, 'device', policy)
+  assert corrected.remote_path.startswith('/device/2026-11-28_')
+
+  for provider in ('queued', 'started', 'done'):
+    journal.discover(provider, iter([corrected]))
+  assert journal.next('queued', policy.filenames()) == (corrected, Checkpoint())
+  assert journal.next('started', policy.filenames()) == (old, checkpoint)
+  assert journal.counts('done') == {'done': 1}
+  journal.close()
 
 
 def test_missing_or_corrupt_time_is_explicit_and_does_not_guess_recording_start(recording):

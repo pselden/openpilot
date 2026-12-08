@@ -2,12 +2,13 @@ import hashlib
 import os
 import re
 import sqlite3
+from collections import defaultdict
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO, Protocol
 
-from openpilot.sunnypilot.archive.naming import destination
+from openpilot.sunnypilot.archive.naming import destination, route_anchor, segment_times
 
 
 class ArchiveError(Exception):
@@ -38,6 +39,7 @@ class Recording:
   size: int
   stamp: str
   destination: str = ''
+  uncorrected_destination: str = field(default='', compare=False)
 
   @property
   def remote_path(self) -> str:
@@ -97,20 +99,35 @@ def recordings(root: Path, device: str, policy: ArchivePolicy) -> Iterator[Recor
     raise ArchiveError("Device identity is not available")
   if not root.is_dir():
     return
+  routes: dict[str, list[tuple[Path, list[Path]]]] = defaultdict(list)
   for segment in sorted(root.iterdir()):
     if segment.is_symlink() or not segment.is_dir() or not re.fullmatch(r"[A-Za-z0-9_.-]+--[0-9]+", segment.name):
       continue
     try:
-      files = list(segment.iterdir())
-      if any(p.name.endswith(".lock") for p in files):
-        continue
-      for path in sorted(files):
-        if path.name in policy.filenames() and not path.is_symlink() and path.is_file():
-          stat = path.stat()
-          yield Recording(path, f"/{device}/{segment.name}/{path.name}", stat.st_size, Recording.fingerprint(stat),
-                          destination(path, device, stat.st_mtime_ns))
+      files = sorted(segment.iterdir())
     except FileNotFoundError:  # normal disk-pressure cleanup can race discovery
       continue
+    if not any(p.name.endswith('.lock') for p in files):
+      route = segment.name.rsplit('--', 1)[0]
+      routes[route].append((segment, files))
+
+  filenames = policy.filenames()
+  for segments in routes.values():
+    segments.sort(key=lambda segment: int(segment[0].name.rsplit('--', 1)[1]))
+    metadata = [segment_times(segment) for segment, _ in segments]
+    anchor = route_anchor(metadata)
+    for (segment, files), times in zip(segments, metadata, strict=True):
+      for path in files:
+        try:
+          if path.name not in filenames or path.is_symlink() or not path.is_file():
+            continue
+          stat = path.stat()
+        except FileNotFoundError:
+          continue
+        original = destination(path, device, stat.st_mtime_ns, times)
+        corrected = destination(path, device, stat.st_mtime_ns, times, anchor)
+        yield Recording(path, f"/{device}/{segment.name}/{path.name}", stat.st_size, Recording.fingerprint(stat),
+                        corrected, original if corrected != original else '')
 
 
 def content_hash(stream: BinaryIO) -> str:
@@ -144,6 +161,11 @@ class Journal:
           ON CONFLICT(provider,key) DO UPDATE SET path=excluded.path, stamp=excluded.stamp,
           size=excluded.size,destination=excluded.destination,status='pending',session='',offset=0,created=0,revision='',digest=''
           WHERE uploads.stamp != excluded.stamp""", (provider, item.key, str(item.path), item.stamp, item.size, item.remote_path))
+        if item.uncorrected_destination:
+          # A started session may already have committed remotely under its original path.
+          self.db.execute("""UPDATE uploads SET destination=? WHERE provider=? AND key=? AND stamp=?
+            AND status='pending' AND session='' AND offset=0 AND destination=?""",
+            (item.remote_path, provider, item.key, item.stamp, item.uncorrected_destination))
 
   def next(self, provider: str, filenames: set[str]) -> tuple[Recording, Checkpoint] | None:
     for key, path, stamp, size, session, offset, created, remote in self.db.execute(
