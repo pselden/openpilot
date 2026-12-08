@@ -154,7 +154,8 @@ def _resolve_brand_capabilities(caps: dict, bundle_platform: str, CP) -> None:
         caps["honda_nidec"] = HONDA_CAR[bundle_platform] not in HONDA_BOSCH
       except KeyError:
         cloudlog.exception(f"capabilities: unknown honda platform {bundle_platform!r}")
-    elif CP is not None:
+    # the brand may come from the bundle while CarParams is still from another car
+    elif CP is not None and CP.brand == "honda":
       caps["honda_nidec"] = not bool(CP.flags & HondaFlags.BOSCH)
 
 
