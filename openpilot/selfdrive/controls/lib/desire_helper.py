@@ -67,6 +67,8 @@ class DesireHelper:
     self.lane_turn_direction = TurnDirection.none
     self.time_since_brake = TURN_INTENT_BRAKE_WINDOW
     self.turn_intent_held = False  # blinker came on (or stayed on) during a turn intent; offer the lane change once it clears
+    self.turn_frames = 0
+    self.turn_repulse = 98
 
   @staticmethod
   def get_lane_change_direction(CS):
@@ -148,8 +150,10 @@ class DesireHelper:
     self.prev_one_blinker = one_blinker and lateral_active
 
     if self.lane_turn_direction != TurnDirection.none:
-      self.desire = TURN_DESIRES[self.lane_turn_direction]
+      self.turn_frames += 1
+      self.desire = TURN_DESIRES[self.lane_turn_direction] if self.turn_frames % self.turn_repulse else log.Desire.none
     else:
+      self.turn_frames = 0
       self.desire = log.Desire.none
       if self.lane_change_state == LaneChangeState.laneChangeStarting:
         if self.lane_change_direction == LaneChangeDirection.left:

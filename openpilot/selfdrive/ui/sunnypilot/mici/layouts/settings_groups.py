@@ -7,7 +7,7 @@ See the LICENSE.md file in the root directory for more details.
 from openpilot.cereal import log
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiParamToggle, BigParamControl, BigToggle
-from openpilot.selfdrive.ui.mici.layouts.settings.toggles import request_experimental_mode
+from openpilot.selfdrive.ui.mici.layouts.settings.driving import request_experimental_mode
 from openpilot.selfdrive.ui.sunnypilot.mici.widgets.destination import DestinationToggle
 from openpilot.selfdrive.ui.sunnypilot.mici.widgets.lane_change_mode import LaneChangeModeToggle
 from openpilot.selfdrive.ui.sunnypilot.mici.widgets.onroad_screen import OnroadScreenToggle

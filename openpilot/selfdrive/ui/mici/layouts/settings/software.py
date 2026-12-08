@@ -1,7 +1,7 @@
 from openpilot.common.forks import FORKS, HOME_FORK, HOME_INSTALL, Fork, fork_for_url, normalize_remote
 import subprocess
 import threading
-import pyray as rl
+import raylib_nb as rl
 from enum import IntEnum
 from collections.abc import Callable
 

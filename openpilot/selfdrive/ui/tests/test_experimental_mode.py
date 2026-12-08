@@ -2,7 +2,7 @@
 import pytest
 
 from openpilot.common.params import Params
-from openpilot.selfdrive.ui.mici.layouts.settings import toggles
+from openpilot.selfdrive.ui.mici.layouts.settings import driving as toggles
 
 
 def test_first_enable_waits_for_confirmation(tmp_path, monkeypatch):
