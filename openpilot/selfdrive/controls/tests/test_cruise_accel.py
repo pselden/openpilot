@@ -1,43 +1,47 @@
-import unittest
+import numpy as np
+import pytest
 
 from opendbc.car.interfaces import ACCEL_MAX
-from openpilot.common.parameterized import parameterized
 from openpilot.common.realtime import DT_MDL
-from openpilot.selfdrive.controls.lib.longitudinal_planner import A_CRUISE_MAX_BP, A_CRUISE_MAX_VALS, get_cruise_accel, get_max_accel
+from openpilot.selfdrive.controls.lib.longitudinal_planner import J_CRUISE_BP, J_CRUISE_VALS, get_cruise_accel
 
-# Planner uses v_cruise in m/s (converted from km/h on the car side).
-V_CRUISE = 35.0
-SETTLE_SECONDS = 8.0
-
-
-def settle_cruise_accel(e2e, v_ego, v_cruise=V_CRUISE):
-  a_cruise = 0.0
-  a_target = 0.0
-  steps = int(SETTLE_SECONDS / DT_MDL)
-  for _ in range(steps):
-    a_cruise = get_cruise_accel(e2e, v_cruise, v_ego, a_cruise, a_target, DT_MDL)
-  return a_cruise
+def jerk_step(v_ego):
+  return float(np.interp(v_ego, J_CRUISE_BP, J_CRUISE_VALS)) * DT_MDL
 
 
-class TestCruiseAccel(unittest.TestCase):
-  @parameterized.expand(list(zip(A_CRUISE_MAX_BP, A_CRUISE_MAX_VALS, strict=True)))
-  def test_max_accel_breakpoints(self, v_ego, max_accel):
-    assert abs(get_max_accel(v_ego) - max_accel) < 1e-9
+def cruise_accel(a_cruise_prev, a_target_prev, v_cruise=20.0, v_ego=25.0, experimental=True):
+  return get_cruise_accel(experimental, v_cruise, v_ego, a_cruise_prev, DT_MDL, a_target_prev)
 
-  @parameterized.expand([(v_ego,) for v_ego in (0.0, 5.0, 10.0, 17.5, 25.0, 32.5, 40.0)])
-  def test_chill_mode_never_exceeds_comfort_cap(self, v_ego):
-    assert settle_cruise_accel(False, v_ego) <= get_max_accel(v_ego) + 1e-5
 
-  def test_experimental_mode_allows_stronger_cruise_target(self):
-    v_ego = 20.0
-    chill = settle_cruise_accel(False, v_ego)
-    experimental = settle_cruise_accel(True, v_ego)
-    assert experimental > chill + 0.05
-    assert experimental <= ACCEL_MAX + 1e-5
+@pytest.mark.parametrize('experimental', [False, True])
+def test_lowered_set_speed_starts_from_lower_planner_output(experimental):
+  # comma #39127: a_cruise sat at +0.5 while the planner was already braking for a lead (-0.3). Lowering the
+  # set speed must continue from -0.3, not spend ~1 s ramping a_cruise down from +0.5 first.
+  j = jerk_step(25.0)
+  assert abs(cruise_accel(0.5, -0.3, experimental=experimental) - max(-0.5, -0.3 - j)) < 1e-6
 
-  def test_limit_applied_gradually(self):
-    # Switching Experimental Mode off mid-acceleration must not step the target down instantly.
-    v_ego = 20.0
-    a_cruise = settle_cruise_accel(True, v_ego)
-    a_next = get_cruise_accel(False, V_CRUISE, v_ego, a_cruise, a_cruise, DT_MDL)
-    assert get_max_accel(v_ego) < a_next < a_cruise
+
+def test_rise_rate_still_limited_from_a_cruise():
+  # the upper bound is unchanged: speeding up is still jerk-limited from a_cruise itself
+  out = cruise_accel(-0.2, -0.4, v_cruise=30.0, v_ego=20.0)
+  assert out <= -0.2 + jerk_step(20.0) + 1e-6
+
+
+def test_higher_planner_output_does_not_relax_the_lower_bound():
+  j = jerk_step(25.0)
+  assert abs(cruise_accel(0.0, 0.8) - (0.0 - j)) < 1e-6
+
+
+@pytest.mark.parametrize('experimental', [False, True])
+@pytest.mark.parametrize('speed,limit', [(0., 1.6), (10., 1.2), (17.5, 1.0), (25., .8), (40., .6)])
+def test_cruise_acceleration_limit(experimental, speed, limit):
+  accel = 0.
+  for _ in range(int(5. / DT_MDL)):
+    accel = cruise_accel(accel, accel, v_cruise=45., v_ego=speed, experimental=experimental)
+  assert accel == pytest.approx(ACCEL_MAX if experimental else limit)
+
+
+def test_disabling_experimental_mode_reduces_acceleration_gradually():
+  speed = 25.
+  accel = cruise_accel(ACCEL_MAX, ACCEL_MAX, v_cruise=45., v_ego=speed, experimental=False)
+  assert accel == pytest.approx(ACCEL_MAX - jerk_step(speed))
